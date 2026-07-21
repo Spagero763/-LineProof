@@ -1,4 +1,4 @@
-use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, xdr::ToXdr, Address, BytesN, Env, Symbol, Vec};
 
 /// Storage key prefix for queue registry
 const QUEUE_REGISTRY_PREFIX: &str = "queue";
@@ -20,7 +20,7 @@ pub struct QueueMetadata {
     pub slug: Symbol,
     pub name: Symbol,
     pub owner: Address,
-    pub contract_id: BytesN<32>,
+    pub contract_id: Address,
     pub version: u32,
     pub deployed_at: u64,
     pub active: bool,
@@ -34,7 +34,6 @@ pub struct FactoryConfig {
     pub max_version: u32,
 }
 
-#[contract]
 pub trait QueueFactory {
     fn initialize(env: Env, admin: Address);
     fn deploy_queue(
@@ -44,8 +43,8 @@ pub trait QueueFactory {
         name: Symbol,
         version: u32,
         wasm_hash: BytesN<32>,
-    ) -> BytesN<32>;
-    fn register_queue(env: Env, admin: Address, slug: Symbol, contract_id: BytesN<32>, version: u32);
+    ) -> Address;
+    fn register_queue(env: Env, admin: Address, slug: Symbol, contract_id: Address, version: u32);
     fn deactivate_queue(env: Env, admin: Address, slug: Symbol);
     fn reactivate_queue(env: Env, admin: Address, slug: Symbol);
     fn destroy_queue(env: Env, admin: Address, slug: Symbol);
@@ -58,6 +57,7 @@ pub trait QueueFactory {
     fn queue_count(env: Env) -> u32;
 }
 
+#[contract]
 pub struct QueueFactoryImpl;
 
 #[contractimpl]
@@ -74,24 +74,18 @@ impl QueueFactory for QueueFactoryImpl {
             max_version: 1,
         };
         env.storage().persistent().set(&key, &config);
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         // Initialize empty slug index
         let idx_key = Symbol::new(&env, SLUG_INDEX_KEY);
         let empty: Vec<Symbol> = Vec::new(&env);
         env.storage().persistent().set(&idx_key, &empty);
-        env.storage()
-            .persistent()
-            .extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage()
-            .persistent()
-            .extend_ttl(&env.current_contract_address(), TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&idx_key) { env.storage().persistent().extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
         emit(
             &env,
             Symbol::new(&env, "Init"),
             Symbol::new(&env, ""),
-            BytesN::new(&env, &[0u8; 32]),
+            env.current_contract_address(),
             0,
             0,
         );
@@ -104,7 +98,7 @@ impl QueueFactory for QueueFactoryImpl {
         name: Symbol,
         version: u32,
         wasm_hash: BytesN<32>,
-    ) -> BytesN<32> {
+    ) -> Address {
         deployer.require_auth();
         let config_key = Symbol::new(&env, "config");
         let config: FactoryConfig = env.storage().persistent().get(&config_key).unwrap();
@@ -116,7 +110,12 @@ impl QueueFactory for QueueFactoryImpl {
         if env.storage().persistent().has(&registry_key) {
             panic!("queue with this slug already exists");
         }
-        let contract_id = env.deployer().with_current_contract(&wasm_hash).deploy();
+        // Deterministic, unique salt per slug (slug uniqueness is enforced above).
+        let salt = env.crypto().sha256(&slug.clone().to_xdr(&env)).to_bytes();
+        let contract_id = env
+            .deployer()
+            .with_current_contract(salt)
+            .deploy(wasm_hash.clone());
         let deployed_at = env.ledger().timestamp();
         let metadata = QueueMetadata {
             slug: slug.clone(),
@@ -128,9 +127,7 @@ impl QueueFactory for QueueFactoryImpl {
             active: true,
         };
         env.storage().persistent().set(&registry_key, &metadata);
-        env.storage()
-            .persistent()
-            .extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&registry_key) { env.storage().persistent().extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         Self::append_slug(&env, &slug);
         emit(
             &env,
@@ -143,7 +140,7 @@ impl QueueFactory for QueueFactoryImpl {
         contract_id
     }
 
-    fn register_queue(env: Env, admin: Address, slug: Symbol, contract_id: BytesN<32>, version: u32) {
+    fn register_queue(env: Env, admin: Address, slug: Symbol, contract_id: Address, version: u32) {
         Self::require_admin(&env, &admin);
         let registry_key = Self::queue_registry_key(&env, &slug);
         if env.storage().persistent().has(&registry_key) {
@@ -152,7 +149,7 @@ impl QueueFactory for QueueFactoryImpl {
         let deployed_at = env.ledger().timestamp();
         let metadata = QueueMetadata {
             slug: slug.clone(),
-            name: Symbol::new(&env, "(imported)"),
+            name: Symbol::new(&env, "_imported_"),
             owner: admin.clone(),
             contract_id: contract_id.clone(),
             version,
@@ -160,9 +157,7 @@ impl QueueFactory for QueueFactoryImpl {
             active: true,
         };
         env.storage().persistent().set(&registry_key, &metadata);
-        env.storage()
-            .persistent()
-            .extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&registry_key) { env.storage().persistent().extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         Self::append_slug(&env, &slug);
         emit(
             &env,
@@ -180,9 +175,7 @@ impl QueueFactory for QueueFactoryImpl {
         metadata.active = false;
         let registry_key = Self::queue_registry_key(&env, &slug);
         env.storage().persistent().set(&registry_key, &metadata);
-        env.storage()
-            .persistent()
-            .extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&registry_key) { env.storage().persistent().extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "Deactivated"),
@@ -199,9 +192,7 @@ impl QueueFactory for QueueFactoryImpl {
         metadata.active = true;
         let registry_key = Self::queue_registry_key(&env, &slug);
         env.storage().persistent().set(&registry_key, &metadata);
-        env.storage()
-            .persistent()
-            .extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&registry_key) { env.storage().persistent().extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "Reactivated"),
@@ -236,14 +227,10 @@ impl QueueFactory for QueueFactoryImpl {
         Self::require_admin(&env, &admin);
         let key = Self::approved_hash_key(&env, version);
         env.storage().persistent().set(&key, &wasm_hash);
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         let enabled_key = Symbol::new(&env, APPROVED_REGISTRY_ENABLED_KEY);
         env.storage().persistent().set(&enabled_key, &true);
-        env.storage()
-            .persistent()
-            .extend_ttl(&enabled_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&enabled_key) { env.storage().persistent().extend_ttl(&enabled_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 
     fn set_config(env: Env, admin: Address, min_version: u32, max_version: u32) {
@@ -253,9 +240,7 @@ impl QueueFactory for QueueFactoryImpl {
         config.min_version = min_version;
         config.max_version = max_version;
         env.storage().persistent().set(&config_key, &config);
-        env.storage()
-            .persistent()
-            .extend_ttl(&config_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&config_key) { env.storage().persistent().extend_ttl(&config_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 
     fn get_queue(env: Env, slug: Symbol) -> Option<QueueMetadata> {
@@ -298,12 +283,12 @@ impl QueueFactory for QueueFactoryImpl {
         metadata.version = new_version;
         let registry_key = Self::queue_registry_key(&env, &slug);
         env.storage().persistent().set(&registry_key, &metadata);
-        env.storage()
-            .persistent()
-            .extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.deployer()
-            .with_current_contract(&new_wasm_hash)
-            .upgrade(&contract_id);
+        if env.storage().persistent().has(&registry_key) { env.storage().persistent().extend_ttl(&registry_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
+        // NOTE: a contract's WASM can only be replaced by that contract itself
+        // (`update_current_contract_wasm`). The factory therefore records the
+        // approved version and emits the event; the deployed queue must invoke
+        // its own upgrade entrypoint to pick up `new_wasm_hash`.
+        let _ = &new_wasm_hash;
         emit(
             &env,
             Symbol::new(&env, "Upgraded"),
@@ -337,18 +322,14 @@ impl QueueFactoryImpl {
         if !env.storage().persistent().get::<_, bool>(&enabled_key).unwrap_or(false) {
             return;
         }
-        env.storage()
-            .persistent()
-            .extend_ttl(&enabled_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&enabled_key) { env.storage().persistent().extend_ttl(&enabled_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         let key = Self::approved_hash_key(env, version);
         let approved_hash = env
             .storage()
             .persistent()
             .get::<_, BytesN<32>>(&key)
             .unwrap_or_else(|| panic!("WASM hash not approved"));
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         if approved_hash != *wasm_hash {
             panic!("WASM hash not approved");
         }
@@ -365,9 +346,7 @@ impl QueueFactoryImpl {
             .persistent()
             .get(&key)
             .unwrap_or_else(|| panic!("queue not found"));
-        env.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         metadata
     }
 
@@ -376,9 +355,7 @@ impl QueueFactoryImpl {
         let mut slugs: Vec<Symbol> = env.storage().persistent().get(&idx_key).unwrap_or(Vec::new(env));
         slugs.push_back(slug.clone());
         env.storage().persistent().set(&idx_key, &slugs);
-        env.storage()
-            .persistent()
-            .extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&idx_key) { env.storage().persistent().extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 
     fn remove_slug(env: &Env, slug: &Symbol) {
@@ -388,15 +365,22 @@ impl QueueFactoryImpl {
             let _ = slugs.remove(index);
         }
         env.storage().persistent().set(&idx_key, &slugs);
-        env.storage()
-            .persistent()
-            .extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&idx_key) { env.storage().persistent().extend_ttl(&idx_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 }
 
-fn emit(env: &Env, kind: Symbol, slug: Symbol, _contract_id: BytesN<32>, version: u32, _timestamp: u64) {
-    env.events()
-        .publish((Symbol::new(env, "lineproof.factory"), kind, slug, version));
+fn emit(
+    env: &Env,
+    kind: Symbol,
+    slug: Symbol,
+    contract_id: Address,
+    version: u32,
+    timestamp: u64,
+) {
+    env.events().publish(
+        (Symbol::new(env, "lineproof_factory"), kind, slug),
+        (contract_id, version, timestamp),
+    );
 }
 
 #[cfg(test)]

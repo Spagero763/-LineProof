@@ -39,7 +39,6 @@ pub struct EscrowConfig {
     pub admin: Address,
 }
 
-#[contract]
 pub trait Escrow {
     fn deposit(env: Env, caller: Address, queue_id: Symbol, amount: i128, asset: Address);
     fn release(env: Env, admin: Address, identity: Address, queue_id: Symbol);
@@ -51,6 +50,7 @@ pub trait Escrow {
     fn get_total_held(env: Env, queue_id: Symbol) -> i128;
 }
 
+#[contract]
 pub struct EscrowImpl;
 
 #[contractimpl]
@@ -87,13 +87,13 @@ impl Escrow for EscrowImpl {
             released_at: None,
         };
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
 
         // Update running total for the queue
         let total_key = Self::total_key(&env, &queue_id);
         let current: i128 = env.storage().persistent().get(&total_key).unwrap_or(0);
         env.storage().persistent().set(&total_key, &(current + amount));
-        env.storage().persistent().extend_ttl(&total_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&total_key) { env.storage().persistent().extend_ttl(&total_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
 
         emit(&env, Symbol::new(&env, "Deposited"), queue_id, &caller, amount);
     }
@@ -108,7 +108,7 @@ impl Escrow for EscrowImpl {
         record.released_at = Some(env.ledger().timestamp());
         let key = Self::record_key(&env, &identity, &queue_id);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Released"), queue_id, &identity, record.amount);
     }
 
@@ -122,7 +122,7 @@ impl Escrow for EscrowImpl {
         record.released_at = Some(env.ledger().timestamp());
         let key = Self::record_key(&env, &identity, &queue_id);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Refunded"), queue_id, &identity, record.amount);
     }
 
@@ -138,7 +138,7 @@ impl Escrow for EscrowImpl {
         record.released_at = Some(env.ledger().timestamp());
         let key = Self::record_key(&env, &identity, &queue_id);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Expired"), queue_id, &identity, record.amount);
     }
 
@@ -169,7 +169,7 @@ impl Escrow for EscrowImpl {
         admin.require_auth();
         let key = Self::config_key(&env, &config.queue_id);
         env.storage().persistent().set(&key, &config);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 
     fn get_total_held(env: Env, queue_id: Symbol) -> i128 {
@@ -185,7 +185,7 @@ impl EscrowImpl {
             .persistent()
             .get(&key)
             .unwrap_or_else(|| panic!("escrow record not found"));
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         record
     }
 
@@ -202,12 +202,11 @@ impl EscrowImpl {
     }
 }
 
-fn emit(env: &Env, kind: Symbol, queue_id: Symbol, _identity: &Address, _amount: i128) {
-    env.events().publish((
-        Symbol::new(env, "lineproof.escrow"),
-        kind,
-        queue_id,
-    ));
+fn emit(env: &Env, kind: Symbol, queue_id: Symbol, identity: &Address, amount: i128) {
+    env.events().publish(
+        (Symbol::new(env, "lineproof_escrow"), kind, queue_id),
+        (identity.clone(), amount),
+    );
 }
 
 #[cfg(test)]

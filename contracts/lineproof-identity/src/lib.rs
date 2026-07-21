@@ -31,7 +31,6 @@ pub struct TransferAttempt {
     pub reverted: bool,
 }
 
-#[contract]
 pub trait Identity {
     fn bind(env: Env, identity: Address, queue_id: Symbol);
     fn unbind(env: Env, identity: Address, queue_id: Symbol);
@@ -45,6 +44,7 @@ pub trait Identity {
     fn set_transfer_allowed(env: Env, admin: Address, allowed: bool);
 }
 
+#[contract]
 pub struct IdentityImpl;
 
 #[contractimpl]
@@ -62,7 +62,7 @@ impl Identity for IdentityImpl {
         record.status = BindingStatus::Bound;
         let key = Self::record_key(&env, &identity);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Bound"), queue_id, &identity, env.ledger().timestamp());
     }
 
@@ -71,20 +71,20 @@ impl Identity for IdentityImpl {
         let mut record = Self::get_record_internal(&env, &identity);
         let mut updated: Vec<Symbol> = Vec::new(&env);
         for q in record.queues.iter() {
-            if q != &queue_id {
+            if q != queue_id {
                 updated.push_back(q.clone());
             }
         }
         record.queues = updated;
         let key = Self::record_key(&env, &identity);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Unbound"), queue_id, &identity, env.ledger().timestamp());
     }
 
     fn is_bound(env: Env, identity: Address, queue_id: Symbol) -> bool {
         let record = Self::get_record_internal(&env, &identity);
-        record.queues.iter().any(|q| q == &queue_id)
+        record.queues.iter().any(|q| q == queue_id)
     }
 
     fn can_transfer(env: Env, from: Address, to: Address, queue_id: Symbol) -> bool {
@@ -97,7 +97,7 @@ impl Identity for IdentityImpl {
             return false;
         }
 
-        let is_bound = record.queues.iter().any(|q| q == &queue_id);
+        let is_bound = record.queues.iter().any(|q| q == queue_id);
         if !is_bound {
             return false;
         }
@@ -114,7 +114,7 @@ impl Identity for IdentityImpl {
         }
         let allowed_key = Symbol::new(&env, "transfer_allow");
         env.storage().persistent().set(&allowed_key, &allowed);
-        env.storage().persistent().extend_ttl(&allowed_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&allowed_key) { env.storage().persistent().extend_ttl(&allowed_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
     }
 
     fn record_transfer_attempt(env: Env, from: Address, to: Address, queue_id: Symbol) {
@@ -126,7 +126,7 @@ impl Identity for IdentityImpl {
         };
         let key = Self::attempt_key(&env, &from, &to, &queue_id);
         env.storage().persistent().set(&key, &attempt);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "TransferReverted"), queue_id, &from, env.ledger().timestamp());
     }
 
@@ -146,8 +146,8 @@ impl Identity for IdentityImpl {
             panic!("already initialized");
         }
         env.storage().persistent().set(&key, &admin);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage().persistent().extend_ttl(&env.current_contract_address(), TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     fn get_admin(env: Env) -> Option<Address> {
@@ -168,7 +168,7 @@ impl Identity for IdentityImpl {
         record.status = BindingStatus::Revoked;
         let key = Self::record_key(&env, &identity);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Revoked"), Symbol::new(&env, ""), &identity, env.ledger().timestamp());
     }
 }
@@ -185,7 +185,7 @@ impl IdentityImpl {
                 queues: Vec::new(env),
                 status: BindingStatus::Unbound,
             });
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         record
     }
 
@@ -203,12 +203,11 @@ impl IdentityImpl {
     }
 }
 
-fn emit(env: &Env, kind: Symbol, queue_id: Symbol, _identity: &Address, _timestamp: u64) {
-    env.events().publish((
-        Symbol::new(env, "lineproof.identity"),
-        kind,
-        queue_id,
-    ));
+fn emit(env: &Env, kind: Symbol, queue_id: Symbol, identity: &Address, timestamp: u64) {
+    env.events().publish(
+        (Symbol::new(env, "lineproof_identity"), kind, queue_id),
+        (identity.clone(), timestamp),
+    );
 }
 
 #[cfg(test)]

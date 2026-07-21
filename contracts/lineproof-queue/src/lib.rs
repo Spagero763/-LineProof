@@ -57,7 +57,6 @@ pub enum PositionStatus {
     Cancelled,
 }
 
-#[contract]
 pub trait Queue {
     fn initialize(env: Env, admin: Address, config: QueueConfig);
     fn open_enrollment(env: Env, admin: Address);
@@ -72,6 +71,7 @@ pub trait Queue {
     fn close(env: Env, admin: Address);
 }
 
+#[contract]
 pub struct QueueImpl;
 
 #[contractimpl]
@@ -80,13 +80,13 @@ impl Queue for QueueImpl {
         admin.require_auth();
         let key_config = Symbol::new(&env, "config");
         env.storage().persistent().set(&key_config, &config);
-        env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_config) { env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO); }
         env.storage().persistent().set(&Symbol::new(&env, "next_id"), &1u32);
         env.storage().persistent().extend_ttl(&Symbol::new(&env, "next_id"), TTL_THRESHOLD, TTL_EXTEND_TO);
         let key_idx = Symbol::new(&env, "idx");
         env.storage().persistent().set(&key_idx, &0u32);
-        env.storage().persistent().extend_ttl(&key_idx, TTL_THRESHOLD, TTL_EXTEND_TO);
-        env.storage().persistent().extend_ttl(&env.current_contract_address(), TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_idx) { env.storage().persistent().extend_ttl(&key_idx, TTL_THRESHOLD, TTL_EXTEND_TO); }
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
         emit(&env, Symbol::new(&env, "Initialized"), 0, &admin, 0);
     }
 
@@ -99,7 +99,7 @@ impl Queue for QueueImpl {
         config.status = QueueStatus::EnrollmentOpen;
         let key_config = Symbol::new(&env, "config");
         env.storage().persistent().set(&key_config, &config);
-        env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_config) { env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "EnrollmentOpened"),
@@ -115,7 +115,7 @@ impl Queue for QueueImpl {
         config.status = QueueStatus::EnrollmentClosed;
         let key_config = Symbol::new(&env, "config");
         env.storage().persistent().set(&key_config, &config);
-        env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_config) { env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "EnrollmentClosed"),
@@ -146,9 +146,9 @@ impl Queue for QueueImpl {
         };
         let key_pos = Self::position_key(&env, next_id);
         env.storage().persistent().set(&key_pos, &pos);
-        env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_pos) { env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO); }
         env.storage().persistent().set(&next_id_key, &(next_id + 1));
-        env.storage().persistent().extend_ttl(&next_id_key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&next_id_key) { env.storage().persistent().extend_ttl(&next_id_key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "Enrolled"),
@@ -171,7 +171,7 @@ impl Queue for QueueImpl {
         pos.status = PositionStatus::Cancelled;
         let key_pos = Self::position_key(&env, position_id);
         env.storage().persistent().set(&key_pos, &pos);
-        env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_pos) { env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "Cancelled"),
@@ -190,7 +190,7 @@ impl Queue for QueueImpl {
         config.status = QueueStatus::AdvancementActive;
         let key_config = Symbol::new(&env, "config");
         env.storage().persistent().set(&key_config, &config);
-        env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_config) { env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO); }
 
         match config.advancement_rule {
             AdvancementRule::Fifo => {
@@ -202,13 +202,13 @@ impl Queue for QueueImpl {
                         break;
                     }
                     let id = idx + 1;
-                    if let Some(mut pos) = Self::get_position(&env, id) {
+                    if let Some(mut pos) = Self::get_position(env.clone(), id) {
                         if matches!(pos.status, PositionStatus::Pending) {
                             pos.status = PositionStatus::Advanced;
                             pos.advanced_at = Some(env.ledger().timestamp());
                             let key_pos = Self::position_key(&env, id);
                             env.storage().persistent().set(&key_pos, &pos);
-                            env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO);
+                            if env.storage().persistent().has(&key_pos) { env.storage().persistent().extend_ttl(&key_pos, TTL_THRESHOLD, TTL_EXTEND_TO); }
                             advanced.push_back(id);
                         }
                         idx += 1;
@@ -223,7 +223,7 @@ impl Queue for QueueImpl {
                     emit(
                         &env,
                         Symbol::new(&env, "Advanced"),
-                        *id,
+                        id,
                         &admin,
                         env.ledger().timestamp(),
                     );
@@ -273,7 +273,7 @@ impl Queue for QueueImpl {
         config.status = QueueStatus::Closed;
         let key_config = Symbol::new(&env, "config");
         env.storage().persistent().set(&key_config, &config);
-        env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key_config) { env.storage().persistent().extend_ttl(&key_config, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "QueueClosed"),
@@ -291,7 +291,7 @@ impl QueueImpl {
             .persistent()
             .get(&key)
             .unwrap_or_else(|| panic!("queue not initialized"));
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         config
     }
 
@@ -301,7 +301,7 @@ impl QueueImpl {
             .persistent()
             .get(&key)
             .unwrap_or_else(|| panic!("position not found"));
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         pos
     }
 
@@ -310,9 +310,14 @@ impl QueueImpl {
     }
 }
 
-fn emit(env: &Env, kind: Symbol, position_id: u32, _identity: &Address, _timestamp: u64) {
-    env.events()
-        .publish((Symbol::new(env, "lineproof.queue"), kind, position_id));
+fn emit(env: &Env, kind: Symbol, position_id: u32, identity: &Address, timestamp: u64) {
+    // Topics are the indexable selector (namespace, kind, position_id); the data
+    // payload carries the audit fields. Soroban allows at most 4 topics, so the
+    // identity and timestamp travel in the data tuple rather than as topics.
+    env.events().publish(
+        (Symbol::new(env, "lineproof_queue"), kind, position_id),
+        (identity.clone(), timestamp),
+    );
 }
 
 #[cfg(test)]

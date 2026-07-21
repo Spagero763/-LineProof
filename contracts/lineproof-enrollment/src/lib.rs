@@ -33,7 +33,6 @@ pub struct EnrollmentRecord {
     pub finalized: bool,
 }
 
-#[contract]
 pub trait Enrollment {
     fn enroll(env: Env, caller: Address, queue_id: Symbol) -> EnrollmentProof;
     fn cancel(env: Env, caller: Address, queue_id: Symbol);
@@ -44,6 +43,7 @@ pub trait Enrollment {
     fn enrollment_count(env: Env, queue_id: Symbol) -> u32;
 }
 
+#[contract]
 pub struct EnrollmentImpl;
 
 #[contractimpl]
@@ -70,20 +70,20 @@ impl Enrollment for EnrollmentImpl {
             identity: caller.clone(),
             queue_id: queue_id.clone(),
             enrolled_at,
-            proof_hash: hash,
+            proof_hash: hash.clone(),
             duplicate_count: 0,
             finalized: false,
         };
         let key = Self::record_key(&env, &caller, &queue_id);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(
             &env,
             Symbol::new(&env, "Enrolled"),
             queue_id.clone(),
             &caller,
             enrolled_at,
-            hash,
+            hash.clone(),
         );
         EnrollmentProof {
             queue_id,
@@ -142,7 +142,7 @@ impl Enrollment for EnrollmentImpl {
         record.finalized = true;
         let key = Self::record_key(&env, &identity, &queue_id);
         env.storage().persistent().set(&key, &record);
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         emit(&env, Symbol::new(&env, "Finalized"), queue_id, &identity, record.enrolled_at, record.proof_hash);
     }
 
@@ -164,7 +164,7 @@ impl EnrollmentImpl {
             .persistent()
             .get(&key)
             .unwrap_or_else(|| panic!("record missing"));
-        env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        if env.storage().persistent().has(&key) { env.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO); }
         record
     }
 
@@ -180,16 +180,22 @@ impl EnrollmentImpl {
     /// The preimage is the deterministic XDR serialization of (identity, queue_id, enrolled_at).
     fn compute_proof_hash(env: &Env, identity: &Address, queue_id: &Symbol, enrolled_at: u64) -> BytesN<32> {
         let preimage = (identity.clone(), queue_id.clone(), enrolled_at);
-        env.crypto().sha256(&preimage.to_xdr(env))
+        env.crypto().sha256(&preimage.to_xdr(env)).to_bytes()
     }
 }
 
-fn emit(env: &Env, kind: Symbol, queue_id: Symbol, _identity: &Address, _timestamp: u64, _hash: BytesN<32>) {
-    env.events().publish((
-        Symbol::new(env, "lineproof.enrollment"),
-        kind,
-        queue_id,
-    ));
+fn emit(
+    env: &Env,
+    kind: Symbol,
+    queue_id: Symbol,
+    identity: &Address,
+    timestamp: u64,
+    hash: BytesN<32>,
+) {
+    env.events().publish(
+        (Symbol::new(env, "lineproof_enrollment"), kind, queue_id),
+        (identity.clone(), timestamp, hash),
+    );
 }
 
 #[cfg(test)]
